@@ -1,0 +1,12 @@
+{
+  "buildCommand": "npm run build",
+  "outputDirectory": "dist",
+  "rewrites": [
+    { "source": "/dashboard", "destination": "/" },
+    { "source": "/generate", "destination": "/" },
+    { "source": "/tickets", "destination": "/" },
+    { "source": "/design", "destination": "/" },
+    { "source": "/scanner-access", "destination": "/" },
+    { "source": "/scan", "destination": "/" }
+  ]
+}

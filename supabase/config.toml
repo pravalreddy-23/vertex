@@ -1,0 +1,44 @@
+[functions.migrate-tickets]
+verify_jwt = true
+
+[functions.generate-tickets]
+verify_jwt = false
+
+[functions.admin-tickets]
+verify_jwt = false
+
+[functions.export-tickets]
+verify_jwt = false
+
+[functions.mark-ticket-sold]
+verify_jwt = true
+
+[functions.revoke-ticket]
+verify_jwt = true
+
+[functions.issue-scanner-link]
+verify_jwt = false
+
+[functions.revoke-scanner-link]
+verify_jwt = false
+
+[functions.exchange-scanner-link]
+verify_jwt = false
+
+[functions.redeem-scanner]
+verify_jwt = false
+
+[functions.get-ticket-template]
+verify_jwt = false
+
+[functions.save-ticket-template]
+verify_jwt = false
+
+[functions.exchange-organizer-link]
+verify_jwt = false
+
+[functions.organizer-dashboard]
+verify_jwt = false
+
+[functions.upload-ticket-artwork]
+verify_jwt = false
