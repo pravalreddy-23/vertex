@@ -1,6 +1,10 @@
 import { createClient } from 'npm:@supabase/supabase-js@2.120.0'
 import { errorResponse, HttpError, jsonResponse, optionsResponse, readJson, requireMethod } from '../_shared/http.ts'
 
+const supabaseUrl = Deno.env.get('SUPABASE_URL')
+const serviceKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')
+const db = supabaseUrl && serviceKey ? createClient(supabaseUrl, serviceKey) : null
+
 async function sha256Hex(value: string) {
   const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(value))
   return Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, '0')).join('')
@@ -16,10 +20,7 @@ Deno.serve(async (request) => {
       throw new HttpError(422, 'invalid_scan_request', 'Ticket validation failed.')
     }
 
-    const url = Deno.env.get('SUPABASE_URL')
-    const serviceKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')
-    if (!url || !serviceKey) throw new HttpError(500, 'server_configuration', 'Scanner service unavailable.')
-    const db = createClient(url, serviceKey)
+    if (!db) throw new HttpError(500, 'server_configuration', 'Scanner service unavailable.')
     const sessionHashHex = await sha256Hex(body.sessionToken)
     const { data, error } = await db.rpc('redeem_ticket_with_scanner_session', {
       p_session_hash: `\\x${sessionHashHex}`,

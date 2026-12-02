@@ -3,6 +3,8 @@ import { AlertTriangle, Camera, CircleCheck, CircleX, Flashlight, LoaderCircle, 
 import { supabase } from '../lib/supabase'
 
 const unavailableMessage = 'Scanner access unavailable. Contact the event organizer.'
+const scanIntervalMs = 75
+const scanRegionRatio = 0.72
 
 function sha256Hex(value) {
   return crypto.subtle.digest('SHA-256', new TextEncoder().encode(value))
@@ -25,6 +27,7 @@ export default function StandaloneScanner({ theme }) {
   const [connectionError, setConnectionError] = useState('')
   const [pending, setPending] = useState(false)
   const [result, setResult] = useState(null)
+  const [scanMetrics, setScanMetrics] = useState(null)
   const [online, setOnline] = useState(navigator.onLine)
 
   useEffect(() => {
@@ -76,19 +79,27 @@ export default function StandaloneScanner({ theme }) {
     return () => document.removeEventListener('visibilitychange', pauseOnHidden)
   }, [cameraRequested, authorized])
 
-  const processPayload = useCallback(async (payload) => {
+  const processPayload = useCallback(async (payload, detectionMs) => {
     if (!authorized || inFlightRef.current || payload === lastPayloadRef.current) return
     inFlightRef.current = true
     lastPayloadRef.current = payload
+    setScanMetrics((previous) => ({ ...previous, detectionMs: Math.round(detectionMs), verificationMs: null }))
     setPending(true)
     setResult(null)
     window.clearTimeout(resultTimerRef.current)
     try {
       if (!navigator.onLine) throw new Error('CONNECTION_ERROR')
       const qrHash = await sha256Hex(payload)
-      const { data, error } = await supabase.functions.invoke('redeem-scanner', {
-        body: { sessionToken: sessionRef.current, qrTokenHashHex: qrHash },
-      })
+      const verificationStartedAt = window.performance.now()
+      let response
+      try {
+        response = await supabase.functions.invoke('redeem-scanner', {
+          body: { sessionToken: sessionRef.current, qrTokenHashHex: qrHash },
+        })
+      } finally {
+        setScanMetrics((previous) => ({ ...previous, verificationMs: Math.round(window.performance.now() - verificationStartedAt) }))
+      }
+      const { data, error } = response
       if (error) throw new Error(error.context?.status === 429 ? 'RATE_LIMITED' : 'CONNECTION_ERROR')
       const scan = Array.isArray(data?.result) ? data.result[0] : data?.result
       if (!scan?.result) throw new Error('CONNECTION_ERROR')
@@ -112,32 +123,135 @@ export default function StandaloneScanner({ theme }) {
   useEffect(() => {
     if (!cameraRequested || !authorized || !online || !videoRef.current) return undefined
     let active = true
+    let timerId
+    let stream
+    let detector
+    let reader
+    let previousFrameStartedAt = 0
     async function start() {
       try {
-        const { BrowserQRCodeReader } = await import('@zxing/browser')
+        let supportedFormats = []
+        if (typeof window.BarcodeDetector?.getSupportedFormats === 'function') {
+          try {
+            supportedFormats = await window.BarcodeDetector.getSupportedFormats()
+          } catch {
+            supportedFormats = []
+          }
+        }
         if (!active) return
-        const reader = new BrowserQRCodeReader()
-        const controls = await reader.decodeFromConstraints(
-          { audio: false, video: { facingMode: { ideal: 'environment' } } },
-          videoRef.current,
-          (decoded) => decoded && processPayload(decoded.getText()),
-        )
-        if (!active) controls.stop()
-        else {
-          controlsRef.current = controls
-          const track = videoRef.current?.srcObject?.getVideoTracks?.()[0]
-          setTorchAvailable(Boolean(track?.getCapabilities?.().torch))
-          setCameraReady(true)
+        if (supportedFormats.includes('qr_code')) {
+          try {
+            detector = new window.BarcodeDetector({ formats: ['qr_code'] })
+          } catch {
+            detector = null
+          }
+        }
+
+        async function loadZxingReader() {
+          const { BrowserQRCodeReader } = await import('@zxing/browser')
+          reader = new BrowserQRCodeReader()
+        }
+
+        if (!detector) await loadZxingReader()
+        if (!active) return
+
+        stream = await navigator.mediaDevices.getUserMedia({
+          audio: false,
+          video: {
+            facingMode: { ideal: 'environment' },
+            width: { ideal: 1280 },
+            height: { ideal: 720 },
+            frameRate: { ideal: 30, max: 30 },
+          },
+        })
+        if (!active) {
+          stream.getTracks().forEach((track) => track.stop())
+          return
+        }
+        const video = videoRef.current
+        video.srcObject = stream
+        await video.play()
+        const track = stream.getVideoTracks()[0]
+        const capabilities = track.getCapabilities?.()
+        if (capabilities?.focusMode?.includes('continuous')) {
+          try {
+            await track.applyConstraints({ advanced: [{ focusMode: 'continuous' }] })
+          } catch {
+            // Continuous focus is an optional camera capability.
+          }
+        }
+        setTorchAvailable(Boolean(capabilities?.torch))
+
+        const canvas = document.createElement('canvas')
+        canvas.width = 512
+        canvas.height = 512
+        const context = canvas.getContext('2d', { willReadFrequently: true })
+        if (!context) throw new Error('QR scanner could not initialize.')
+        setCameraReady(true)
+
+        async function scanFrame() {
+          if (!active) return
+          const frameStartedAt = window.performance.now()
+          if (video.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA && video.videoWidth && video.videoHeight) {
+            const side = Math.min(video.videoWidth, video.videoHeight) * scanRegionRatio
+            const left = (video.videoWidth - side) / 2
+            const top = (video.videoHeight - side) / 2
+            const detectionStartedAt = window.performance.now()
+            let payload
+            try {
+              context.drawImage(video, left, top, side, side, 0, 0, canvas.width, canvas.height)
+              if (detector) {
+                try {
+                  const codes = await detector.detect(canvas)
+                  payload = codes.find((code) => code.rawValue)?.rawValue
+                } catch {
+                  detector = null
+                  await loadZxingReader()
+                }
+              }
+              if (!detector && reader) {
+                try {
+                  payload = reader.decodeFromCanvas(canvas).getText()
+                } catch (error) {
+                  if (!['NotFoundException', 'ChecksumException', 'FormatException'].includes(error?.name)) throw error
+                }
+              }
+              if (payload) {
+                const detectionMs = window.performance.now() - (previousFrameStartedAt || detectionStartedAt)
+                processPayload(payload, detectionMs)
+              }
+            } catch (error) {
+              if (active) setCameraError(error.message || 'QR scanning failed.')
+            }
+          }
+          previousFrameStartedAt = frameStartedAt
+          if (active) timerId = window.setTimeout(scanFrame, scanIntervalMs)
+        }
+        scanFrame()
+        controlsRef.current = {
+          stop() {
+            active = false
+            window.clearTimeout(timerId)
+            stream?.getTracks().forEach((track) => track.stop())
+            if (videoRef.current) videoRef.current.srcObject = null
+          },
         }
       } catch (error) {
-        if (active) setCameraError(error.message || 'Camera access failed.')
+        stream?.getTracks().forEach((track) => track.stop())
+        if (active) {
+          setCameraRequested(false)
+          setCameraReady(false)
+          setCameraError(error.message || 'Camera access failed.')
+        }
       }
     }
     start()
     return () => {
       active = false
+      window.clearTimeout(timerId)
       controlsRef.current?.stop()
       controlsRef.current = null
+      stream?.getTracks().forEach((track) => track.stop())
       setCameraReady(false)
     }
   }, [cameraRequested, authorized, online, processPayload])
@@ -183,10 +297,16 @@ export default function StandaloneScanner({ theme }) {
       <section className="standalone-camera">
         <video ref={videoRef} muted playsInline aria-label="Rear camera scanner" />
         <div className="standalone-frame" aria-hidden="true"><i /><i /><i /><i /></div>
-        {pending && <div className="standalone-pending"><LoaderCircle size={18} /> Checking server</div>}
+        {pending && <div className="standalone-pending"><LoaderCircle size={18} /> Verifying ticket</div>}
         {!cameraReady && <button className="standalone-start" onClick={() => setCameraRequested(true)}><Camera size={20} /> Start Camera</button>}
         {cameraReady && torchAvailable && <button className={`standalone-flash ${torchOn ? 'is-on' : ''}`} onClick={toggleTorch} aria-label="Toggle flashlight"><Flashlight size={20} /></button>}
       </section>
+      {scanMetrics && (
+        <p className="standalone-performance" aria-live="polite">
+          QR detection {scanMetrics.detectionMs} ms
+          {scanMetrics.verificationMs != null && ` · Server verification ${scanMetrics.verificationMs} ms`}
+        </p>
+      )}
       {cameraError && <p className="standalone-error">{cameraError}</p>}
       {presentation && (
         <section className={`standalone-result result-${result.result.toLowerCase()}`} aria-live="polite">

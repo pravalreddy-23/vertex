@@ -507,6 +507,7 @@
 .standalone-pending { position: absolute; left: 50%; bottom: 16px; transform: translateX(-50%); display: flex; align-items: center; gap: 7px; padding: 8px 12px; border-radius: 20px; background: rgba(0,0,0,.75); color: white; font-size: 10px; white-space: nowrap; }
 .standalone-flash { position: absolute; right: 16px; bottom: 16px; display: grid; place-items: center; width: 42px; height: 42px; border: 1px solid rgba(255,255,255,.35); border-radius: 50%; background: rgba(0,0,0,.65); color: white; }
 .standalone-flash.is-on { color: #111; background: #d7bd85; }
+.standalone-performance { width: min(100%, 560px); margin: -8px auto 0; color: var(--scan-muted); font-size: 10px; text-align: center; }
 .standalone-result { width: min(100%, 560px); margin: 0 auto; padding: 18px; display: flex; flex-direction: column; align-items: center; gap: 8px; border: 1px solid #39372f; border-radius: 12px; background: var(--scan-surface); text-align: center; }
 .standalone-result strong { font-size: 15px; letter-spacing: .8px; }
 .standalone-result span,.standalone-result p { margin: 0; color: var(--scan-muted); font-size: 11px; }
