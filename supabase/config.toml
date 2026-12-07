@@ -16,6 +16,15 @@ verify_jwt = true
 [functions.revoke-ticket]
 verify_jwt = true
 
+[functions.organizer-revoke-ticket]
+verify_jwt = false
+
+[functions.organizer-mark-downloaded]
+verify_jwt = false
+
+[functions.organizer-delete-tickets]
+verify_jwt = false
+
 [functions.issue-scanner-link]
 verify_jwt = false
 

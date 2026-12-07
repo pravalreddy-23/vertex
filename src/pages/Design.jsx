@@ -3,7 +3,13 @@ import { ImagePlus, Move, RotateCcw, Upload, X } from 'lucide-react'
 import QRCode from 'qrcode'
 import { Button, Notice, Panel } from '../components/UI'
 import { saveCloudTicketTemplate, uploadTicketArtwork } from '../data/eventApi'
-import { getSerialLayout, saveTicketTemplate } from '../utils/ticketExport'
+import {
+  getRenderedTicketPosition,
+  getSerialLayout,
+  getTemplatePositionFromRendered,
+  getTicketAspectRatio,
+  saveTicketTemplate,
+} from '../utils/ticketExport'
 
 const defaultPositions = {
   qr: { x: 78, y: 58 },
@@ -169,7 +175,7 @@ export default function Design({ tickets, ticketTemplate, onTemplateChange, temp
 
     if (drag.key === 'qr' && drag.mode === 'resize') {
       const corner = drag.corner || { x: 1, y: 1 }
-      const ratioDelta = ((deltaX * corner.x / 56.25) + (deltaY * corner.y / 100)) / 2
+      const ratioDelta = ((deltaX * getTicketAspectRatio(original) * corner.x / 100) + (deltaY * corner.y / 100)) / 2
       const qrHeightRatio = clamp(original.qrHeightRatio + ratioDelta, 0.2, 0.45)
       const xPadding = qrHeightRatio * 28.125
       const yPadding = qrHeightRatio * 50
@@ -192,13 +198,18 @@ export default function Design({ tickets, ticketTemplate, onTemplateChange, temp
       const maxX = drag.key === 'qr' ? 100 - qrPaddingX : originalSerial.maxX
       const minY = drag.key === 'qr' ? qrPaddingY : originalSerial.minY
       const maxY = drag.key === 'qr' ? 100 - qrPaddingY : originalSerial.maxY
+      const renderedStart = getRenderedTicketPosition(original.positions[drag.key], original)
+      const templatePosition = getTemplatePositionFromRendered({
+        x: renderedStart.x + deltaX,
+        y: renderedStart.y + deltaY,
+      }, original)
       updated = {
         ...original,
         positions: {
           ...original.positions,
           [drag.key]: {
-            x: clamp(original.positions[drag.key].x + deltaX, minX, maxX),
-            y: clamp(original.positions[drag.key].y + deltaY, minY, maxY),
+            x: clamp(templatePosition.x, minX, maxX),
+            y: clamp(templatePosition.y, minY, maxY),
           },
         },
       }
@@ -241,11 +252,16 @@ export default function Design({ tickets, ticketTemplate, onTemplateChange, temp
     }
   }
 
-  const positions = {
+  const templatePositions = {
     ...defaultPositions,
     ...template.positions,
     serial: { x: serialLayout.x, y: serialLayout.y },
   }
+  const positions = {
+    qr: getRenderedTicketPosition(templatePositions.qr, template),
+    serial: getRenderedTicketPosition(templatePositions.serial, template),
+  }
+  const ticketAspectRatio = getTicketAspectRatio(template)
   const artworkAspectRatio = template.artworkWidth && template.artworkHeight
     ? template.artworkWidth / template.artworkHeight
     : null
@@ -272,10 +288,10 @@ export default function Design({ tickets, ticketTemplate, onTemplateChange, temp
           </div>
 
           <div className="position-editor">
-            <div className="position-heading"><div><span className="eyebrow">POSITION ELEMENTS</span><p>Drag elements on the preview; positions use normalized coordinates on the 16:9 canvas.</p></div><Move size={17} /></div>
+            <div className="position-heading"><div><span className="eyebrow">POSITION ELEMENTS</span><p>Drag the preview; saved positions remain normalized to the original 16:9 design canvas.</p></div><Move size={17} /></div>
             <div className="element-picker">{elements.map((element) => <button key={element.key} disabled={templateLoading} className={selected === element.key ? 'picked' : ''} onClick={() => setSelected(element.key)}>{element.label}</button>)}</div>
-            <label className="position-slider"><span>Horizontal position <strong>{positions[selected].x.toFixed(1)}%</strong></span><input type="range" disabled={templateLoading} min={selected === 'qr' ? qrPaddingX : 0} max={selected === 'qr' ? 100 - qrPaddingX : serialLayout.maxX} step="0.1" value={positions[selected].x} onChange={(event) => movePosition('x', event.target.value)} /></label>
-            <label className="position-slider"><span>Vertical position <strong>{positions[selected].y.toFixed(1)}%</strong></span><input type="range" disabled={templateLoading} min={selected === 'qr' ? qrPaddingY : serialLayout.minY} max={selected === 'qr' ? 100 - qrPaddingY : serialLayout.maxY} step="0.1" value={positions[selected].y} onChange={(event) => movePosition('y', event.target.value)} /></label>
+            <label className="position-slider"><span>Horizontal position <strong>{templatePositions[selected].x.toFixed(1)}%</strong></span><input type="range" disabled={templateLoading} min={selected === 'qr' ? qrPaddingX : 0} max={selected === 'qr' ? 100 - qrPaddingX : serialLayout.maxX} step="0.1" value={templatePositions[selected].x} onChange={(event) => movePosition('x', event.target.value)} /></label>
+            <label className="position-slider"><span>Vertical position <strong>{templatePositions[selected].y.toFixed(1)}%</strong></span><input type="range" disabled={templateLoading} min={selected === 'qr' ? qrPaddingY : serialLayout.minY} max={selected === 'qr' ? 100 - qrPaddingY : serialLayout.maxY} step="0.1" value={templatePositions[selected].y} onChange={(event) => movePosition('y', event.target.value)} /></label>
             {selected === 'qr' && <label className="position-slider"><span>QR size <strong>{Math.round(template.qrHeightRatio * 100)}% of ticket height</strong></span><input type="range" disabled={templateLoading} min="20" max="45" value={Math.round(template.qrHeightRatio * 100)} onChange={(event) => updateTemplate({ qrHeightRatio: Number(event.target.value) / 100 })} /></label>}
             {selected === 'serial' && (
               <>
@@ -300,7 +316,7 @@ export default function Design({ tickets, ticketTemplate, onTemplateChange, temp
                   <option value="contain">Fit entire artwork (no crop)</option>
                   <option value="cover">Fill ticket (crop edges)</option>
                 </select>
-                <small>{template.fit === 'contain' ? 'The whole artwork is preserved; unused space is letterboxed.' : 'The frame is filled; edges may be cropped. Logos are not stretched.'}</small>
+                <small>{template.fit === 'contain' ? 'The full image is preserved and the exported ticket follows its native proportions.' : 'The frame is filled and edges may be cropped; logos are never stretched.'}</small>
               </div>
             )}
             <label className="field-label" htmlFor="ticket-resolution">EXPORT RESOLUTION</label>
@@ -319,6 +335,7 @@ export default function Design({ tickets, ticketTemplate, onTemplateChange, temp
           <div
             ref={canvasRef}
             className="ticket-canvas"
+            style={{ aspectRatio: ticketAspectRatio }}
             onPointerMove={handlePointerMove}
             onPointerUp={finishPointer}
             onPointerCancel={finishPointer}
@@ -335,7 +352,7 @@ export default function Design({ tickets, ticketTemplate, onTemplateChange, temp
             >{serialLayout.text}</span>
             <div
               className={`positioned-qr draggable-ticket-element ${selected === 'qr' ? 'position-highlight' : ''}`}
-              style={{ left: `${positions.qr.x}%`, top: `${positions.qr.y}%`, width: `${template.qrHeightRatio * 56.25}%` }}
+              style={{ left: `${positions.qr.x}%`, top: `${positions.qr.y}%`, width: `${template.qrHeightRatio / ticketAspectRatio * 100}%` }}
               onPointerDown={(event) => beginPointer(event, 'qr')}
               role="button"
               tabIndex={0}
@@ -354,7 +371,7 @@ export default function Design({ tickets, ticketTemplate, onTemplateChange, temp
               ))}
             </div>
           </div>
-          <div className="preview-meta"><span><span className="preview-meta-dot" /> {artwork ? 'Uploaded artwork' : 'Preview artwork'}</span><span>16:9 · Individual admission</span></div>
+          <div className="preview-meta"><span><span className="preview-meta-dot" /> {artwork ? 'Uploaded artwork' : 'Preview artwork'}</span><span>{ticketAspectRatio.toFixed(2)}:1 · Individual admission</span></div>
         </Panel>
       </div>
       {artwork && <div className="artwork-selected"><span><ImagePlus size={15} />{artwork.name}</span><button onClick={() => void setArtworkFile(null)} aria-label="Remove uploaded artwork"><X size={15} /></button></div>}

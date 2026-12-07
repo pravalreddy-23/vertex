@@ -1,9 +1,10 @@
 # Pre-deployment integration tests
 
 These are prepared acceptance tests, not executed tests. Run them only against
-an isolated Supabase project after migrations 002, 003, and 004 are reviewed and
+an isolated Supabase project after migrations 002 through 008 are reviewed and
 applied and the paired Edge Functions are deployed. Do not use production
-tickets or credentials.
+tickets or credentials. Migration 008 adds only schema, functions, and indexes;
+it does not modify existing ticket rows.
 
 ## Import integrity and idempotency
 
@@ -48,6 +49,37 @@ tickets or credentials.
      using authorized AAL2 staff sessions.
    - Expect exactly one APPROVED result, one ALREADY_USED result, one USED
      ticket, and two corresponding scan-log rows.
+8. **Download lifecycle**
+   - Generate an isolated synthetic ticket and confirm it is returned as
+     AVAILABLE while its database status is GENERATED.
+   - Generate each export format before invoking
+     `organizer-mark-downloaded`; verify the status is SOLD before the browser
+     download starts. A failed render/export must not call the status endpoint.
+   - Repeat a download and verify `sold_at` is unchanged. Download a USED ticket
+     and verify it remains USED. Preview a GENERATED ticket and verify it stays
+     GENERATED.
+9. **Soft deletion and audit retention**
+   - Use isolated synthetic AVAILABLE, SOLD, USED, and REVOKED tickets. Delete
+     each individually, then submit a mixed-status bulk deletion.
+   - Verify only an active organizer session can invoke deletion; deleted rows
+     receive `deleted_at`, are excluded from inventory/counts, and are recorded
+     in `ticket_deletion_audit`. Confirm original scan logs and ticket serials
+     remain in the database.
+   - Scan each deleted QR and expect REVOKED (denied). Generate another batch
+     and verify its serials continue increasing rather than reusing deleted
+     serials.
+10. **Scan/delete race**
+    - Race an authorized scan and organizer deletion against one synthetic
+      ticket. Both operations must serialize on its ticket row: either scanning
+      commits first and the ticket is audited as USED before deletion, or
+      deletion commits first and the scan is denied. No deleted ticket may be
+      approved or lose its audit/scan history.
+11. **Database-backed dashboard totals**
+    - Compare the organizer dashboard fields with direct counts over
+      `tickets WHERE deleted_at IS NULL`: total, GENERATED/available, SOLD,
+      USED, REVOKED, and SOLD + USED/distributed.
+    - Verify the totals change after downloads, scans, cancellations, and
+      deletions without relying on browser storage.
 
 ## Scanner MFA enrollment and challenge
 

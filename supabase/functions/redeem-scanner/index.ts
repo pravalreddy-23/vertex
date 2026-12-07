@@ -22,10 +22,12 @@ Deno.serve(async (request) => {
 
     if (!db) throw new HttpError(500, 'server_configuration', 'Scanner service unavailable.')
     const sessionHashHex = await sha256Hex(body.sessionToken)
+    const rpcStartedAt = performance.now()
     const { data, error } = await db.rpc('redeem_ticket_with_scanner_session', {
       p_session_hash: `\\x${sessionHashHex}`,
       p_qr_token_hash: `\\x${body.qrTokenHashHex}`,
     })
+    const rpcMs = Math.round(performance.now() - rpcStartedAt)
     if (error) {
       if (error.code === '28000') throw new HttpError(403, 'scanner_unavailable', 'Scanner access unavailable.')
       throw new HttpError(503, 'redemption_unavailable', 'Ticket could not be verified.')
@@ -37,7 +39,7 @@ Deno.serve(async (request) => {
     if (scan.result === 'RATE_LIMITED') {
       throw new HttpError(429, 'scanner_rate_limited', 'Too many scans from this scanner. Wait briefly before scanning again.')
     }
-    return jsonResponse({ result: scan })
+    return jsonResponse({ result: scan, timings: { rpcMs } })
   } catch (error) {
     return errorResponse(error)
   }

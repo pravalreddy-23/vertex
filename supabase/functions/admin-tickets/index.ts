@@ -26,6 +26,7 @@ Deno.serve(async (request) => {
         { count: 'exact' },
       )
       .eq('event_id', eventId)
+      .is('deleted_at', null)
       .order('generated_at', { ascending: true })
       .order('public_ticket_id', { ascending: true })
       .range(start, start + limit - 1)
@@ -55,9 +56,9 @@ Deno.serve(async (request) => {
         id: ticket.public_ticket_id,
         serialNumber: ticket.serial_number,
         batch: batchNumbers.get(ticket.batch_id),
-        status: ticket.status === 'GENERATED' || ticket.status === 'SOLD'
-          ? 'Available'
-          : ticket.status === 'USED' ? 'Used' : 'Revoked',
+        status: ticket.status === 'GENERATED'
+          ? 'AVAILABLE'
+          : ticket.status,
         generatedAt: ticket.generated_at,
         scannedAt: ticket.used_at,
         eventName: 'Christmas After Dark',

@@ -102,6 +102,45 @@ export async function generateTicketBatch(quantity, requestId) {
   return data
 }
 
+export async function revokeOrganizerTicket(ticketId) {
+  const data = await invokeFunction('organizer-revoke-ticket', { ticketId })
+  if (data?.ticketId !== ticketId || data.status !== 'REVOKED' || typeof data.revokedAt !== 'string') {
+    throw new Error('Ticket cancellation response could not be verified.')
+  }
+  return data
+}
+
+export async function markOrganizerTicketsDownloaded(ticketIds) {
+  const data = await invokeFunction('organizer-mark-downloaded', { ticketIds })
+  const updatedIds = new Set((Array.isArray(data?.tickets) ? data.tickets : []).map((ticket) => ticket.ticketId))
+  if (!Array.isArray(data?.tickets) || data.tickets.length !== ticketIds.length
+    || updatedIds.size !== ticketIds.length
+    || data.tickets.some((ticket) => (
+      !ticketIds.includes(ticket.ticketId)
+      || !['SOLD', 'USED'].includes(ticket.status)
+      || (ticket.soldAt !== null && typeof ticket.soldAt !== 'string')
+    ))) {
+    throw new Error('Ticket download status response could not be verified.')
+  }
+  return data.tickets
+}
+
+export async function deleteOrganizerTickets(ticketIds) {
+  const data = await invokeFunction('organizer-delete-tickets', { ticketIds })
+  const deletedIds = new Set((Array.isArray(data?.deletedTickets) ? data.deletedTickets : []).map((ticket) => ticket.ticketId))
+  if (!Array.isArray(data?.deletedTickets) || data.deletedTickets.length !== ticketIds.length
+    || deletedIds.size !== ticketIds.length
+    || data.deletedTickets.some((ticket) => (
+      !ticketIds.includes(ticket.ticketId)
+      || !Number.isSafeInteger(ticket.serialNumber)
+      || !['GENERATED', 'SOLD', 'USED', 'REVOKED'].includes(ticket.status)
+      || typeof ticket.deletedAt !== 'string'
+    ))) {
+    throw new Error('Ticket deletion response could not be verified.')
+  }
+  return data.deletedTickets
+}
+
 export async function exportCloudTickets(ticketIds) {
   const exported = []
   for (let offset = 0; offset < ticketIds.length; offset += EXPORT_PAGE_SIZE) {

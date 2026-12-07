@@ -28,10 +28,14 @@ Deno.serve(async (request) => {
       .from('tickets')
       .select('public_ticket_id,serial_number,event_id,batch_id,status,generated_at,used_at,revoked_at,qr_payload_ciphertext,qr_token_hash')
       .eq('event_id', eventId)
+      .is('deleted_at', null)
       .in('public_ticket_id', requestedIds)
     if (ticketError) throw new HttpError(500, 'ticket_export_failed', 'The selected tickets could not be retrieved.')
     if (!records || records.length !== requestedIds.length) {
       throw new HttpError(404, 'ticket_not_found', 'One or more selected tickets are unavailable for export.')
+    }
+    if (records.some((record) => record.status === 'REVOKED')) {
+      throw new HttpError(409, 'ticket_revoked', 'Revoked tickets cannot be exported.')
     }
 
     const batchIds = [...new Set(records.map((record) => record.batch_id))]
@@ -71,9 +75,9 @@ Deno.serve(async (request) => {
         id: record.public_ticket_id,
         serialNumber: record.serial_number,
         batch: batchNumbers.get(record.batch_id),
-        status: record.status === 'GENERATED' || record.status === 'SOLD'
-          ? 'Available'
-          : record.status === 'USED' ? 'Used' : 'Revoked',
+        status: record.status === 'GENERATED'
+          ? 'AVAILABLE'
+          : record.status,
         generatedAt: record.generated_at,
         scannedAt: record.used_at,
         revokedAt: record.revoked_at,

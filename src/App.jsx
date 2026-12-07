@@ -15,6 +15,9 @@ import {
   fetchOrganizerDashboard,
   generateTicketBatch,
   loadCloudTicketTemplate,
+  deleteOrganizerTickets,
+  markOrganizerTicketsDownloaded,
+  revokeOrganizerTicket,
 } from './data/eventApi'
 import { readTicketTemplate, saveTicketTemplate } from './utils/ticketExport'
 import { supabaseConfigError } from './lib/supabase'
@@ -177,8 +180,10 @@ function DashboardApp({ initialDashboard, theme, onThemeChange, themeError, onCl
     try {
       setTickets(await fetchAdminTickets())
       clearServiceError('inventory')
+      return true
     } catch (error) {
       setServiceError('inventory', `Ticket inventory could not be loaded: ${error.message}`)
+      return false
     } finally {
       setTicketsLoading(false)
     }
@@ -190,10 +195,56 @@ function DashboardApp({ initialDashboard, theme, onThemeChange, themeError, onCl
       setStats(dashboard.stats)
       setBatches(dashboard.batches)
       clearServiceError('dashboard')
+      return true
     } catch (error) {
       setServiceError('dashboard', `Dashboard data could not be loaded: ${error.message}`)
+      return false
     }
   }, [clearServiceError, setServiceError])
+
+  const cancelTicket = useCallback(async (ticketId) => {
+    await revokeOrganizerTicket(ticketId)
+    setTickets((current) => current.map((ticket) => (
+      ticket.id === ticketId ? { ...ticket, status: 'REVOKED' } : ticket
+    )))
+    const [inventoryRefreshed, dashboardRefreshed] = await Promise.all([
+      refreshInventory(),
+      refreshDashboard(),
+    ])
+    return { inventoryRefreshed, dashboardRefreshed }
+  }, [refreshDashboard, refreshInventory])
+
+  const recordTicketDownloads = useCallback(async (ticketIds) => {
+    const updatedTickets = await markOrganizerTicketsDownloaded(ticketIds)
+    const updatesById = new Map(updatedTickets.map((ticket) => [ticket.ticketId, ticket]))
+    setTickets((current) => current.map((ticket) => {
+      const updated = updatesById.get(ticket.id)
+      return updated ? { ...ticket, status: updated.status, soldAt: updated.soldAt } : ticket
+    }))
+    const [inventoryRefreshed, dashboardRefreshed] = await Promise.all([
+      refreshInventory(),
+      refreshDashboard(),
+    ])
+    if (!inventoryRefreshed || !dashboardRefreshed) {
+      const failedRefreshes = [
+        !inventoryRefreshed && 'ticket inventory',
+        !dashboardRefreshed && 'dashboard statistics',
+      ].filter(Boolean).join(' and ')
+      notify(`Ticket download status was saved, but ${failedRefreshes} could not be refreshed.`, 'error')
+    }
+    return updatedTickets
+  }, [notify, refreshDashboard, refreshInventory])
+
+  const deleteTickets = useCallback(async (ticketIds) => {
+    const deletedTickets = await deleteOrganizerTickets(ticketIds)
+    const deletedIds = new Set(deletedTickets.map((ticket) => ticket.ticketId))
+    setTickets((current) => current.filter((ticket) => !deletedIds.has(ticket.id)))
+    const [inventoryRefreshed, dashboardRefreshed] = await Promise.all([
+      refreshInventory(),
+      refreshDashboard(),
+    ])
+    return { deletedTickets, inventoryRefreshed, dashboardRefreshed }
+  }, [refreshDashboard, refreshInventory])
 
   const refreshTemplate = useCallback(async () => {
     try {
@@ -214,12 +265,40 @@ function DashboardApp({ initialDashboard, theme, onThemeChange, themeError, onCl
       void refreshDashboard()
       void refreshTemplate()
     }, 0)
-    const interval = window.setInterval(() => { void refreshDashboard() }, 30000)
-    return () => {
-      window.clearTimeout(initialLoad)
-      window.clearInterval(interval)
-    }
+    return () => window.clearTimeout(initialLoad)
   }, [refreshDashboard, refreshInventory, refreshTemplate])
+
+  useEffect(() => {
+    const interval = window.setInterval(() => {
+      if (document.visibilityState !== 'visible') return
+      void refreshDashboard()
+      if (activePage === 'Tickets') void refreshInventory()
+    }, 5000)
+    return () => window.clearInterval(interval)
+  }, [activePage, refreshDashboard, refreshInventory])
+
+  useEffect(() => {
+    function refreshVisibleInventory() {
+      if (document.visibilityState !== 'visible') return
+      void refreshInventory()
+      void refreshDashboard()
+    }
+
+    let channel
+    if ('BroadcastChannel' in window) {
+      channel = new BroadcastChannel('vertex-event-inventory')
+      channel.addEventListener('message', (event) => {
+        if (event.data?.type === 'ticket-scan') refreshVisibleInventory()
+      })
+    }
+    window.addEventListener('focus', refreshVisibleInventory)
+    document.addEventListener('visibilitychange', refreshVisibleInventory)
+    return () => {
+      channel?.close()
+      window.removeEventListener('focus', refreshVisibleInventory)
+      document.removeEventListener('visibilitychange', refreshVisibleInventory)
+    }
+  }, [refreshDashboard, refreshInventory])
 
   useEffect(() => {
     function restorePage() {
@@ -261,6 +340,9 @@ function DashboardApp({ initialDashboard, theme, onThemeChange, themeError, onCl
     onTemplateChange: setTicketTemplate,
     onNavigate: navigate,
     onRefresh: refreshInventory,
+    onCancelTicket: cancelTicket,
+    onTicketsDownloaded: recordTicketDownloads,
+    onDeleteTickets: deleteTickets,
     notify,
   }
   let page
